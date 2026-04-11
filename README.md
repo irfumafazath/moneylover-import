@@ -1,40 +1,87 @@
-# Import transactions to money lover web
+# moneylover-import
 
-A selenium script to import transactions from excel file to moneylover.
+Selenium-based importer that reads transactions from an Excel workbook and creates them in [Money Lover Web](https://web.moneylover.me/).
 
-## Prepare
-1. Create `data/transactions.xlsx` having each sheet name as the exact wallet name.
-2. Create a folder to store browser sessions
-    ```bash
-    mkdir chrome-data
-    ```
-3. Add transactions in each sheet. Columns: 
-    - `Date`: Example: `31/12/2023` or `12-Jun-2022`
-    - `Category`: `Expense` or `Income|Category`. Example: `Expense|Bills & Utilities`
-    - `Note`: My note
-    - `Description`: Can be left as in the bank statement
-    - `Change` or `Withdraw` or `Deposit`: Amount. Can be positive or negative if `Change`
-4. Don't put transfers into the sheets. Remember them separately. The script does not support transfers.
-5. Add values in the env file:
-    ```bash
-    cp .env.example .env
-    ```
+## What this tool does
 
-## Run 
-### Locally   
-1. Run:
-    ```bash
-    conda create -n moneylover python=3.9
-    conda activate moneylover
-    pip install -r requirements.txt
-    python src/import_transactions.py
-    ```
-2. Import the transfers manually.
+- Opens Money Lover Web and signs in with credentials from `.env`.
+- Reads `data/transactions.xlsx`; every sheet name must match an existing wallet name in Money Lover.
+- Validates the workbook schema before browser automation starts (required columns + known categories).
+- Parses dates (`dd/mm/YYYY`, `dd-Mon-YYYY`, `YYYY-mm-dd`) and amount fields (`Change`, `Withdraw`, `Deposit`).
+- Creates each transaction by selecting wallet/category/date, filling amount/note, and saving.
+- Uses explicit waits and retries for stale/clickable element issues to reduce flaky failures.
+- Fails fast with clear errors when workbook or credentials are missing.
 
-### With docker (does not work on Apple chip mac)
-1. Run:
-    ```bash
-    docker-compose up -d
-    docker-compose exec selenium python src/import_transactions.py
-    ```
-2. See whats happening inside container: http://localhost:7900/?autoconnect=1&resize=scale&password=secret
+## Input Excel schema
+
+Each sheet contains rows for one wallet.
+
+Required columns:
+
+- `Date`
+- `Category` (format `Expense|Category` or `Income|Category`)
+- `Note`
+
+Amount columns (at least one must exist):
+
+- `Change` (preferred when present; absolute value is used)
+- `Withdraw`
+- `Deposit`
+
+Example row:
+
+| Date | Category | Note | Change |
+| --- | --- | --- | --- |
+| 31/12/2023 | Expense|Bills & Utilities | Electricity bill | -1000 |
+
+> Transfers are not supported by this importer.
+
+## Environment variables
+
+Copy and edit:
+
+```bash
+cp .env.example .env
+```
+
+Variables:
+
+- `MONEYLOVER_USER_NAME` - login email/username
+- `MONEYLOVER_PASSWORD` - login password
+- `CHROME_USER_DATA_DIR` - Chrome profile/session path (`./chrome-data` for local)
+- `ENV` - `local` or `docker`
+- `KEEP_BROWSER_OPEN` - `1` to leave browser open for debugging
+
+## Run locally
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+python src/import_transactions.py --workbook data/transactions.xlsx
+```
+
+## Run with Docker
+
+```bash
+docker compose up -d --build
+docker compose exec importer python src/import_transactions.py --workbook data/transactions.xlsx
+```
+
+Optional live VNC view of automation:
+
+- http://localhost:7900/?autoconnect=1&resize=scale&password=secret
+
+## Quality checks
+
+```bash
+pytest
+ruff check .
+```
+
+## Troubleshooting
+
+- `Workbook not found`: create `data/transactions.xlsx`.
+- `ValidationError`: check required columns and `Category` formatting.
+- Login failures: verify credentials and whether MFA/CAPTCHA is enabled.
+- UI selector failures: update selectors in `src/moneylover_import/selectors.py`.

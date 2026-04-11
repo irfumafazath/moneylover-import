@@ -1,12 +1,12 @@
-version: '3'
+version: '3.8'
 services:
   chrome:
-    image: seleniarm/standalone-chromium:latest
+    image: selenium/standalone-chromium:latest
     ports:
       - 4444:4444
       - 7900:7900
     shm_size: '2gb'
-  selenium:
+  importer:
     build:
       context: .
     restart: 'no'
@@ -14,9 +14,10 @@ services:
       - ./src:/usr/src/app/src
       - ./chrome-data:/usr/src/app/chromedata
       - ./data:/usr/src/app/data
+      - ./tests:/usr/src/app/tests
     depends_on:
       - chrome
-    command: tail -F anything
+    command: tail -F /dev/null
     env_file:
       - .env
     environment:
