@@ -1,40 +1,81 @@
-# Import transactions to money lover web
+# Import transactions to Money Lover web
 
-A selenium script to import transactions from excel file to moneylover.
+A Selenium script that bulk-imports transactions into the [Money Lover](https://web.moneylover.me/)
+web app by automating the "Add transaction" dialog.
 
-## Prepare
-1. Create `data/transactions.xlsx` having each sheet name as the exact wallet name.
-2. Create a folder to store browser sessions
-    ```bash
-    mkdir chrome-data
-    ```
-3. Add transactions in each sheet. Columns: 
-    - `Date`: Example: `31/12/2023` or `12-Jun-2022`
-    - `Category`: `Expense` or `Income|Category`. Example: `Expense|Bills & Utilities`
-    - `Note`: My note
-    - `Description`: Can be left as in the bank statement
-    - `Change` or `Withdraw` or `Deposit`: Amount. Can be positive or negative if `Change`
-4. Don't put transfers into the sheets. Remember them separately. The script does not support transfers.
-5. Add values in the env file:
-    ```bash
-    cp .env.example .env
-    ```
+This is a modernized fork of the original script. The original was pinned to Chrome 98 and an
+old Selenium API and no longer runs on current browsers. This version:
 
-## Run 
-### Locally   
-1. Run:
-    ```bash
-    conda create -n moneylover python=3.9
-    conda activate moneylover
-    pip install -r requirements.txt
-    python src/import_transactions.py
-    ```
-2. Import the transfers manually.
+- **Works with current Chrome + Selenium 4.x** (no version pin; Selenium Manager auto-resolves
+  the driver for your installed Chrome).
+- **Reads Money Lover's own CSV export format** instead of a per-wallet `.xlsx`
+  (columns: `ID, Note, Amount, Category, Account, Currency, Date, Event, Exclude Report`).
+- **Robust login** (stable selectors; reuses a persisted browser session; waits for manual
+  2FA if needed).
+- **Auto-handles the "Device limit exceeded" gate** (removes one old web session) — at login
+  *and* if it reappears mid-run.
+- **Resilient for large imports**: resumable (`output/done.log`), per-row retry, and failures
+  logged to `output/failed.csv`.
+- **Pre-flight scan** that reports any wallet/category in your CSV that doesn't exist in your
+  account *before* importing.
 
-### With docker (does not work on Apple chip mac)
-1. Run:
-    ```bash
-    docker-compose up -d
-    docker-compose exec selenium python src/import_transactions.py
-    ```
-2. See whats happening inside container: http://localhost:7900/?autoconnect=1&resize=scale&password=secret
+## How the CSV is interpreted
+
+| CSV field | Used for |
+|-----------|----------|
+| `Amount`  | Sign decides the tab: negative → **Expense**, positive → **Income**. The absolute value is entered. |
+| `Account` | The **wallet** (must already exist in your account; it determines the currency). |
+| `Category`| The category. Must exist in the matching Expense/Income tab. |
+| `Date`    | `dd/mm/yyyy` (also accepts `dd-Mon-yyyy`). |
+| `Note`    | The note (Money Lover caps notes at 140 chars). |
+
+Two `Category` values are handled specially:
+
+- **`Incoming transfer` / `Outgoing transfer`** are **skipped** (the UI cannot create real
+  transfers) and written to `output/skipped_transfers.csv` for you to add manually.
+- **`Uncategorized`**, or any category that doesn't exist in the needed tab, falls back to
+  **`Other Income` / `Other Expense`** (by sign).
+
+Optional category remaps can be configured in the `CATEGORY_REMAP` dict near the top of
+`src/import_transactions.py`.
+
+## Setup
+
+Requires Python 3.9+ and Google Chrome.
+
+```bash
+python -m venv .venv
+# Windows: .venv\Scripts\activate    macOS/Linux: source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env        # then fill in your Money Lover email/password
+```
+
+## Usage
+
+```bash
+# Parse + summarise the CSV without opening a browser
+python src/import_transactions.py --dry-run --csv path/to/MoneyLover-export.csv
+
+# Report which wallets/categories from the CSV are missing in your account
+python src/import_transactions.py --scan --csv path/to/MoneyLover-export.csv
+
+# Import the first N rows only (handy for a test run)
+python src/import_transactions.py --limit 5 --csv path/to/MoneyLover-export.csv
+
+# Import everything (resumable — rerun to continue after an interruption)
+python src/import_transactions.py --csv path/to/MoneyLover-export.csv
+
+# Re-attempt only the rows in output/failed.csv
+python src/import_transactions.py --retry-failed
+```
+
+On the first run a Chrome window opens and logs in; the session is saved under
+`CHROME_USER_DATA_DIR`, so later runs skip the login. If your account hits the device limit, the
+script removes one old **web** session automatically (it never removes your phones).
+
+## Notes & limitations
+
+- Transfers are not created (Money Lover transfers are a special type); they're exported to
+  `output/skipped_transfers.csv` for manual entry.
+- Importing writes real transactions to your account — start with `--limit` and `--scan`.
+- The original Docker / `docker-compose` path is kept but untested against the current site.
