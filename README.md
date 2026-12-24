@@ -1,87 +1,69 @@
 # moneylover-import
 
-Selenium-based importer that reads transactions from an Excel workbook and creates them in [Money Lover Web](https://web.moneylover.me/).
+Adds expenses and income from an Excel file to your [Money Lover](https://web.moneylover.me/) account.
+Money Lover has no import of its own, so this tool sends each row the way its website does.
 
-## What this tool does
+It runs on a computer, not on a phone. It needs Money Lover's website to be working: if
+[web.moneylover.me](https://web.moneylover.me/) does not load in your browser, this tool cannot work either.
 
-- Opens Money Lover Web and signs in with credentials from `.env`.
-- Reads `data/transactions.xlsx`; every sheet name must match an existing wallet name in Money Lover.
-- Validates the workbook schema before browser automation starts (required columns + known categories).
-- Parses dates (`dd/mm/YYYY`, `dd-Mon-YYYY`, `YYYY-mm-dd`) and amount fields (`Change`, `Withdraw`, `Deposit`).
-- Creates each transaction by selecting wallet/category/date, filling amount/note, and saving.
-- Uses explicit waits and retries for stale/clickable element issues to reduce flaky failures.
-- Fails fast with clear errors when workbook or credentials are missing.
+## Use it on Windows
 
-## Input Excel schema
+1. Install [Python](https://www.python.org/downloads/) 3.10 or newer, once.
+2. On this page press **Code**, then **Download ZIP**, and extract the ZIP.
+3. Double-click **Import to Money Lover.bat**. The first time, it makes an empty Excel file and opens it.
+4. Fill the file in, save it, and close Excel.
+5. Double-click **Import to Money Lover.bat** again and sign in. It shows what it will add and waits for your yes.
 
-Each sheet contains rows for one wallet.
+You can also drop any other Excel file on **Import to Money Lover.bat**.
 
-Required columns:
+## The Excel file
 
-- `Date`
-- `Category` (format `Expense|Category` or `Income|Category`)
-- `Note`
+| Date | Wallet | Category | Amount | Note |
+| --- | --- | --- | --- | --- |
+| 24/12/2026 | Cash | Food & Beverage | 9.50 | Tea |
+| 25/12/2026 | Bank | Salary | 5000 | December |
 
-Amount columns (at least one must exist):
+- **Date:** a normal Excel date, or text like `31/12/2026`, `31-Dec-2026` or `2026-12-31`.
+- **Wallet** and **Category:** the names as you see them in Money Lover, your own ones included.
+  With no Wallet column, the sheet's name is used as the wallet.
+- **Amount:** a plain number. The category decides whether it is an expense or income.
+- If the same category name is used for both, write `Expense|Other` or `Income|Other`.
+- The older columns `Change`, `Withdraw` and `Deposit` still work in place of `Amount`.
 
-- `Change` (preferred when present; absolute value is used)
-- `Withdraw`
-- `Deposit`
+Transfers between wallets are not supported.
 
-Example row:
+## What it does to keep your records right
 
-| Date | Category | Note | Change |
-| --- | --- | --- | --- |
-| 31/12/2023 | Expense|Bills & Utilities | Electricity bill | -1000 |
+- It checks every row and every name first, and adds nothing if one is wrong.
+- It leaves out rows that are already in Money Lover, so you can run the same file twice.
+- It marks a row when something with the same day and amount is already in that wallet.
+- After sending, it reads the transactions back and tells you if one is missing.
 
-> Transfers are not supported by this importer.
+## Your sign-in
 
-## Environment variables
+You type your email and password each time. They go only to Money Lover over a secure
+connection, and are not saved or printed. Files in the `data` folder stay out of Git.
 
-Copy and edit:
+If you sign in to Money Lover with Google, Facebook or Apple, you have no password to type. Use a token instead:
 
-```bash
-cp .env.example .env
-```
+1. In Chrome on the computer, sign in at web.moneylover.me.
+2. Press F12, open **Network**, and reload the page.
+3. Click a request named `list` or `info`, and copy the value after `Authorization: AuthJWT`.
+4. Press Enter at the tool's email question, and paste it.
 
-Variables:
+Treat the token like a password, and never share it.
 
-- `MONEYLOVER_USER_NAME` - login email/username
-- `MONEYLOVER_PASSWORD` - login password
-- `CHROME_USER_DATA_DIR` - Chrome profile/session path (`./chrome-data` for local)
-- `ENV` - `local` or `docker`
-- `KEEP_BROWSER_OPEN` - `1` to leave browser open for debugging
-
-## Run locally
-
-```bash
-python -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-python src/import_transactions.py --workbook data/transactions.xlsx
-```
-
-## Run with Docker
+## For developers
 
 ```bash
-docker compose up -d --build
-docker compose exec importer python src/import_transactions.py --workbook data/transactions.xlsx
-```
-
-Optional live VNC view of automation:
-
-- http://localhost:7900/?autoconnect=1&resize=scale&password=secret
-
-## Quality checks
-
-```bash
+python -m venv .venv && . .venv/bin/activate
+pip install -r requirements-dev.txt
+python src/import_transactions.py --check my.xlsx   # show, add nothing
+python src/import_transactions.py --list            # wallets and categories
 pytest
 ruff check .
 ```
 
-## Troubleshooting
-
-- `Workbook not found`: create `data/transactions.xlsx`.
-- `ValidationError`: check required columns and `Category` formatting.
-- Login failures: verify credentials and whether MFA/CAPTCHA is enabled.
-- UI selector failures: update selectors in `src/moneylover_import/selectors.py`.
+The tests use a stand-in for Money Lover on your own computer (`tests/stand_in.py`).
+Money Lover does not document its web service, so a change on its side can break this tool.
+The requests are all in `src/moneylover_import/client.py`.
