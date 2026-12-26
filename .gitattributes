@@ -1,0 +1,2 @@
+# Keep Windows line endings in the ZIP that GitHub makes too.
+*.bat -text
