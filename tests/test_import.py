@@ -102,10 +102,19 @@ def test_own_category_in_another_script(site, run):
     assert (site.adds[0]["category"], site.adds[0]["note"]) == ("mine", "ചായ")
 
 
-def test_wrong_password(site, run):
+def test_wrong_password_then_no_token(site, run):
     code, out = run(TEA, password="wrong-one")
-    assert code == 1
+    assert (code, site.adds) == (1, [])
     assert "did not accept" in out and "wrong-one" not in out
+
+
+def test_password_refused_then_token_from_the_browser(site, run, monkeypatch):
+    allow = site.answer
+    refuse = lambda path, *rest: (422, "") if path == "/token" else allow(path, *rest)  # noqa: E731
+    monkeypatch.setattr(site, "answer", refuse)
+    code, out = run(TEA, password=f"AuthJWT {TOKEN}")  # typed at both prompts
+    assert (code, len(site.adds)) == (0, 1)
+    assert "checks that a person is there" in out and TOKEN not in out
 
 
 def test_token_instead_of_password(site, run):

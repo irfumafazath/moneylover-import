@@ -129,7 +129,7 @@ class MoneyLoverClient:
             with self._opener.open(request, timeout=self._timeout) as response:
                 answer = json.loads(response.read())
         except urllib.error.HTTPError as exc:
-            if exc.code in (400, 401, 403):
+            if 400 <= exc.code < 500 and exc.code not in (404, 429):
                 raise MoneyLoverError(f"{refused} (code {exc.code})") from None
             raise SiteUnavailable(f"Money Lover's website answered with error {exc.code}") from None
         except (OSError, ValueError):

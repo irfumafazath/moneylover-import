@@ -44,14 +44,16 @@ Transfers between wallets are not supported.
 You type your email and password each time. They go only to Money Lover over a secure
 connection, and are not saved or printed. Files in the `data` folder stay out of Git.
 
-If you sign in to Money Lover with Google, Facebook or Apple, you have no password to type. Use a token instead:
+Money Lover's Log In page has a robot check (reCAPTCHA), so it may refuse a password typed into this tool.
+If it does, or if you sign in with Google or Apple, use your browser's sign-in instead:
 
-1. In Chrome on the computer, sign in at web.moneylover.me.
-2. Press F12, open **Network**, and reload the page.
-3. Click a request named `list` or `info`, and copy the value after `Authorization: AuthJWT`.
-4. Press Enter at the tool's email question, and paste it.
+1. In Chrome or Edge on the computer, sign in at web.moneylover.me.
+2. Press F12, open **Network**, then press F5 to reload the page.
+3. Click the request named `info` or `list`. Under **Request Headers**, find **Authorization**
+   and copy the long text after the word `AuthJWT`.
+4. At the tool's email question press Enter, and paste it.
 
-Treat the token like a password, and never share it.
+Treat that text like a password, and never send it to anyone.
 
 ## For developers
 

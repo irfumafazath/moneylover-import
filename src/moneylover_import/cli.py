@@ -16,13 +16,31 @@ from moneylover_import.workbook import WorkbookError, create_template, read_rows
 DEFAULT_WORKBOOK = Path("data/transactions.xlsx")
 
 
+TOKEN_HELP = """
+Sign in through your browser instead:
+  1. In Chrome or Edge on this computer, sign in at https://web.moneylover.me/
+  2. Press F12, open Network, then press F5 to reload the page.
+  3. Click the request named "info" or "list". Under Request Headers, find
+     Authorization and copy the long text after the word AuthJWT.
+  4. Paste it here. Treat it like a password, and never send it to anyone.
+"""
+
+
 def sign_in(client: MoneyLoverClient) -> None:
     print("Sign in to Money Lover. Nothing you type here is saved.")
-    email = input("Email (or press Enter to use a token, see README): ").strip()
+    email = input("Email (or press Enter if you use Google or Apple): ").strip()
     if email:
-        client.login(email, getpass("Password (it stays hidden as you type): "))
-    else:
-        client.use_token(getpass("Token (it stays hidden): "))
+        try:
+            client.login(email, getpass("Password (it stays hidden as you type): "))
+            return
+        except SiteUnavailable:
+            raise
+        except MoneyLoverError as exc:
+            print(f"\n{exc}.")
+            print("If they are right, Money Lover may only allow signing in from a browser,")
+            print("because its Log In page checks that a person is there.")
+    print(TOKEN_HELP)
+    client.use_token(getpass("Paste it (it stays hidden), then press Enter: "))
 
 
 def show(entry: Entry) -> str:
