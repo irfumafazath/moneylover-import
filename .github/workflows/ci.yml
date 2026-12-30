@@ -7,7 +7,7 @@ on:
 
 jobs:
   test:
-    # ubuntu-latest (26.04) has no Python 3.9.
+    # ubuntu-latest is 26.04 now, which has no Python 3.9 build; 24.04 has both versions.
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
