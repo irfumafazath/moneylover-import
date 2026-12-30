@@ -1,6 +1,5 @@
+# Runtime dependencies. Keep in sync with [project].dependencies in pyproject.toml.
 selenium>=4.20
 pandas>=2.0
 python-dotenv>=1.0
 openpyxl>=3.1
-pytest>=8.0
-ruff>=0.6

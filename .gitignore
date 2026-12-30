@@ -1,4 +1,17 @@
-data
-chrome-data
+# Local data and browser profile - never commit these
+data/
+chrome-data/
 .env
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+build/
+dist/
+*.egg-info/
+
+# OS
 .DS_Store
