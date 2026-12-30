@@ -71,6 +71,10 @@ python examples/check_workbook.py examples/sample_workbook.xlsx
 It prints the rows, or every problem it finds. `examples/broken_workbook.xlsx` is missing the `Note` column,
 so you can see what an error looks like. Nothing is sent to Money Lover.
 
+![The sample workbook](docs/workbook.png)
+
+*The sample workbook uses one sheet for each wallet and the older amount columns.*
+
 ## For developers
 
 ```bash
