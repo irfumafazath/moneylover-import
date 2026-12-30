@@ -1,5 +1,6 @@
 from datetime import date, datetime
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 from openpyxl import Workbook, load_workbook
@@ -71,7 +72,7 @@ def test_old_layout_still_works_and_empty_note_stays_empty(tmp_path):
 def test_every_problem_is_reported_at_once(tmp_path):
     path = save(
         tmp_path / "bad.xlsx",
-        ["Date", "Category", "Amount"],
+        ["Date", "Category", "Amount", "Note"],
         ["soon", "Food", 1],
         ["01/12/2026", "Food", 1],
         ["01/12/2026", None, 1],
@@ -82,7 +83,7 @@ def test_every_problem_is_reported_at_once(tmp_path):
 
 
 def test_missing_columns_and_wrong_file(tmp_path):
-    with pytest.raises(WorkbookError, match="no column Date, Amount"):
+    with pytest.raises(WorkbookError, match="no column Date, Note, Amount"):
         read_rows(save(tmp_path / "a.xlsx", ["Category"], ["Food"]))
     (tmp_path / "b.xlsx").write_text("Date,Amount")
     with pytest.raises(WorkbookError, match="not an Excel"):
@@ -99,3 +100,10 @@ def test_template_can_be_filled_and_read(tmp_path):
     book.save(path)
     (row,) = read_rows(path)
     assert (row.date, row.wallet, row.note) == (date(2026, 12, 24), "Bank", "Tea")
+
+
+def test_examples():
+    examples = Path(__file__).parents[1] / "examples"
+    assert len(read_rows(examples / "sample_workbook.xlsx")) == 9
+    with pytest.raises(WorkbookError, match="Cash: the first row has no column Note"):
+        read_rows(examples / "broken_workbook.xlsx")

@@ -140,7 +140,7 @@ def read_rows(path: Path) -> list[Row]:
         header = [_text(cell).lower() for cell in next(lines, ())]
         if not any(header):
             continue
-        missing = [name.title() for name in ("date", "category") if name not in header]
+        missing = [name.title() for name in ("date", "category", "note") if name not in header]
         if not set(header) & set(AMOUNT_COLUMNS):
             missing.append("Amount")
         if missing:

@@ -1,1 +1,2 @@
+# Runtime dependency. Keep in sync with [project].dependencies in pyproject.toml.
 openpyxl>=3.1
