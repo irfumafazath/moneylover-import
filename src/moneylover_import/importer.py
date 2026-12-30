@@ -1,151 +1,182 @@
+"""Match the rows to the account, leave out what is already there, and add the rest."""
+
 from __future__ import annotations
 
-import os
-import time
-from pathlib import Path
+from collections import Counter
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
+from difflib import get_close_matches
+from typing import Any
 
-import pandas as pd
-from dotenv import load_dotenv
-from selenium import webdriver
-from selenium.common.exceptions import StaleElementReferenceException, TimeoutException
-from selenium.webdriver.common.by import By
-from selenium.webdriver.remote.webdriver import WebDriver
-from selenium.webdriver.support import expected_conditions as ec
-from selenium.webdriver.support.ui import WebDriverWait
+from moneylover_import.client import MoneyLoverClient, MoneyLoverError
+from moneylover_import.workbook import Row, WorkbookError
 
-from moneylover_import.schema import ValidationError, parse_transaction, validate_required_columns
-from moneylover_import.selectors import (
-    SELECTORS,
-    category_option,
-    category_tab,
-    day_option,
-    month_option,
-    wallet_option,
-    year_option,
-)
-
-load_dotenv()
-
-TABS = {"Expense": 2, "Income": 3}
+KIND_BY_TYPE = {1: "Income", 2: "Expense"}
 
 
-class ImporterError(RuntimeError):
-    """Raised when browser automation cannot continue safely."""
+@dataclass(frozen=True)
+class Entry:
+    row: Row
+    wallet_id: str
+    wallet: str
+    category_id: str
+    category: str
+    kind: str
 
-
-def init_driver() -> WebDriver:
-    chrome_options = webdriver.ChromeOptions()
-    chrome_options.add_experimental_option("detach", True)
-
-    user_data_dir = os.environ.get("CHROME_USER_DATA_DIR")
-    if user_data_dir:
-        chrome_options.add_argument(f"user-data-dir={user_data_dir}")
-
-    if os.environ.get("ENV") == "docker":
-        driver = webdriver.Remote("http://chrome:4444/wd/hub", options=chrome_options)
-    else:
-        driver = webdriver.Chrome(options=chrome_options)
-
-    driver.get("https://web.moneylover.me/")
-    return driver
-
-
-def wait_for_xpath(driver: WebDriver, xpath: str, timeout: int = 20):
-    return WebDriverWait(driver, timeout).until(ec.presence_of_element_located((By.XPATH, xpath)))
-
-
-def click_when_clickable(driver: WebDriver, xpath: str, *, scroll_into_view: bool = False):
-    last_exc: Exception | None = None
-    for _ in range(3):
-        try:
-            element = WebDriverWait(driver, 20).until(
-                ec.element_to_be_clickable((By.XPATH, xpath))
-            )
-            if scroll_into_view:
-                driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", element)
-            element.click()
-            return
-        except (StaleElementReferenceException, TimeoutException) as exc:
-            last_exc = exc
-            time.sleep(0.4)
-
-    raise ImporterError(f"Unable to click element: {xpath}") from last_exc
-
-
-def enter_text(driver: WebDriver, xpath: str, text: str):
-    element = wait_for_xpath(driver, xpath)
-    element.clear()
-    element.send_keys(text)
-
-
-def login(driver: WebDriver):
-    username = os.environ.get("MONEYLOVER_USER_NAME")
-    password = os.environ.get("MONEYLOVER_PASSWORD")
-    if not username or not password:
-        raise ImporterError("MONEYLOVER_USER_NAME and MONEYLOVER_PASSWORD must be set")
-
-    enter_text(driver, SELECTORS["login_email"], username)
-    enter_text(driver, SELECTORS["login_password"], password)
-    click_when_clickable(driver, SELECTORS["login_button"])
-
-
-def read_workbook(path: Path) -> dict[str, pd.DataFrame]:
-    if not path.exists():
-        raise FileNotFoundError(
-            f"Workbook not found: {path}. Create it from the README template."
+    @property
+    def key(self) -> tuple:
+        return (
+            self.wallet_id,
+            self.row.date,
+            self.row.amount,
+            self.category_id,
+            _same(self.row.note),
         )
 
-    workbook = pd.read_excel(path, sheet_name=None)
-    if not workbook:
-        raise ValidationError("Workbook has no sheets")
 
-    for sheet, df in workbook.items():
-        validate_required_columns(df, sheet)
-
-    return workbook
+@dataclass
+class Plan:
+    to_add: list[Entry] = field(default_factory=list)
+    already_there: list[Entry] = field(default_factory=list)
+    lookalikes: set[str] = field(default_factory=set)  # Row.where of rows to look at twice
 
 
-def run_import(path: Path):
-    workbook = read_workbook(path)
-    driver = init_driver()
+def _same(text: Any) -> str:
+    return " ".join(str(text or "").split()).casefold()
 
-    try:
-        print("Logging in...")
-        login(driver)
-        print("Login success")
 
-        for wallet, df in workbook.items():
-            for idx, row in df.iterrows():
-                tx = parse_transaction(row)
-                tab_id = TABS[tx.title]
-                print(f"{wallet}-{idx}")
+def _suggest(name: str, options: list[str]) -> str:
+    close = get_close_matches(name.casefold(), [o.casefold() for o in options], n=3, cutoff=0.5)
+    names = [o for o in options if o.casefold() in close]
+    return f" Did you mean: {', '.join(names)}?" if names else ""
 
-                click_when_clickable(driver, SELECTORS["add_transaction"])
-                click_when_clickable(driver, SELECTORS["wallet_dropdown"])
-                click_when_clickable(driver, wallet_option(wallet), scroll_into_view=True)
 
-                click_when_clickable(driver, SELECTORS["category_dropdown"])
-                click_when_clickable(driver, category_tab(tx.title))
-                click_when_clickable(
-                    driver,
-                    category_option(tab_id, tx.category),
-                    scroll_into_view=True,
+def match_rows(client: MoneyLoverClient, rows: list[Row]) -> list[Entry]:
+    wallets = client.wallets()
+    wallet_names = [w["name"] for w in wallets]
+    categories: dict[str, list[dict[str, Any]]] = {}
+    entries: list[Entry] = []
+    problems: list[str] = []
+    for row in rows:
+        found = [w for w in wallets if _same(w["name"]) == _same(row.wallet)]
+        if len(found) != 1:
+            why = "two wallets have this name" if found else "not in your account"
+            hint = "" if found else f" Your wallets: {', '.join(wallet_names)}"
+            problems.append(f"{row.where}: wallet {row.wallet!r}: {why}.{hint}")
+            continue
+        wallet = found[0]
+        if wallet["_id"] not in categories:
+            categories[wallet["_id"]] = [
+                c for c in client.categories(wallet["_id"]) if c.get("type") in KIND_BY_TYPE
+            ]
+        options = categories[wallet["_id"]]
+        matches = [c for c in options if _same(c["name"]) == _same(row.category)]
+        kinds = {KIND_BY_TYPE[c["type"]] for c in matches}
+        if row.kind:
+            matches = [c for c in matches if KIND_BY_TYPE[c["type"]] == row.kind]
+        if len(matches) == 1:
+            category = matches[0]
+            entries.append(
+                Entry(
+                    row,
+                    wallet["_id"],
+                    wallet["name"],
+                    category["_id"],
+                    category["name"],
+                    KIND_BY_TYPE[category["type"]],
                 )
+            )
+        elif len(kinds) > 1 and not row.kind:
+            problems.append(
+                f"{row.where}: {row.category!r} is both an expense and an income category. "
+                f"Write Expense|{row.category} or Income|{row.category}"
+            )
+        elif matches:
+            problems.append(f"{row.where}: two categories are called {row.category!r}")
+        elif kinds:
+            problems.append(f"{row.where}: {row.category!r} is not an {row.kind} category")
+        else:
+            hint = _suggest(row.category, [c["name"] for c in options])
+            problems.append(f"{row.where}: no category {row.category!r} in {wallet['name']}.{hint}")
+    if problems:
+        raise WorkbookError(problems)
+    return entries
 
-                click_when_clickable(driver, SELECTORS["date_dropdown"])
-                click_when_clickable(driver, SELECTORS["date_year_toggle"])
-                click_when_clickable(driver, year_option(tx.date.year), scroll_into_view=True)
-                click_when_clickable(
-                    driver,
-                    month_option(tx.date.strftime("%b")),
-                    scroll_into_view=True,
-                )
-                click_when_clickable(driver, day_option(tx.date.day), scroll_into_view=True)
 
-                enter_text(driver, SELECTORS["amount_input"], tx.amount)
-                enter_text(driver, SELECTORS["note_input"], tx.note)
-                click_when_clickable(driver, SELECTORS["save_button"])
-                time.sleep(1)
-    finally:
-        if os.environ.get("KEEP_BROWSER_OPEN", "0") != "1":
-            driver.quit()
+def _day(text: str) -> date:
+    moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    if moment.tzinfo is None or moment.astimezone(timezone.utc).time() == datetime.min.time():
+        return moment.date()  # saved as a plain day
+    return moment.astimezone().date()  # saved as a moment, so the day on this computer
+
+
+def _existing(client: MoneyLoverClient, entries: list[Entry]) -> list[tuple]:
+    """Each transaction already in Money Lover, in the same shape as Entry.key."""
+    keys = []
+    for wallet_id in {e.wallet_id for e in entries}:
+        days = [e.row.date for e in entries if e.wallet_id == wallet_id]
+        start, end = min(days) - timedelta(days=1), max(days) + timedelta(days=1)
+        for found in client.transactions(wallet_id, start, end):
+            try:
+                amount = abs(round(Decimal(str(found["amount"])), 3))
+                category = found["category"]
+                category_id = category["_id"] if isinstance(category, dict) else category
+                day = _day(found["displayDate"])
+            except (KeyError, TypeError, ValueError, InvalidOperation):
+                raise MoneyLoverError(
+                    "Money Lover sent a transaction this tool cannot read, "
+                    "so it cannot tell what is already there"
+                ) from None
+            keys.append((wallet_id, day, amount, category_id, _same(found.get("note"))))
+    return keys
+
+
+def make_plan(client: MoneyLoverClient, entries: list[Entry]) -> Plan:
+    plan = Plan()
+    if not entries:
+        return plan
+    # Counted, so that two equal coffees on one day are both kept.
+    remaining = Counter(_existing(client, entries))
+    for entry in entries:
+        if remaining[entry.key] > 0:
+            remaining[entry.key] -= 1
+            plan.already_there.append(entry)
+        else:
+            plan.to_add.append(entry)
+    unmatched = {key[:3] for key, count in remaining.items() if count > 0}
+    plan.lookalikes = {e.row.where for e in plan.to_add if e.key[:3] in unmatched}
+    return plan
+
+
+def add_all(
+    client: MoneyLoverClient, entries: list[Entry], progress: Callable[[int, Entry], None]
+) -> list[Entry]:
+    """Add the entries, and return those that Money Lover does not show afterwards.
+
+    A failed request is never sent twice, because the first one may have been saved.
+    Running the import again is safe: it leaves out what is already there.
+    """
+    if not entries:
+        return []
+    before = Counter(_existing(client, entries))
+    for number, entry in enumerate(entries, start=1):
+        row = entry.row
+        client.add(entry.wallet_id, entry.category_id, row.amount, row.note, row.date)
+        progress(number, entry)
+        if number == 1 and _missing(client, entries[:1], before):
+            return entries[:1]  # do not repeat a mistake for the whole file
+    return _missing(client, entries, before)
+
+
+def _missing(client: MoneyLoverClient, entries: list[Entry], before: Counter) -> list[Entry]:
+    new = Counter(_existing(client, entries))
+    new.subtract(before)
+    missing = []
+    for entry in entries:
+        if new[entry.key] > 0:
+            new[entry.key] -= 1
+        else:
+            missing.append(entry)
+    return missing

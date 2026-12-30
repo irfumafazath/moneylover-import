@@ -4,21 +4,16 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "moneylover-import"
-version = "0.1.0"
-description = "Bulk-import transactions from an Excel workbook into Money Lover Web with Selenium"
+version = "0.2.0"
+description = "Bulk-import transactions from an Excel workbook into Money Lover"
 readme = "README.md"
 requires-python = ">=3.9"
-keywords = ["moneylover", "expenses", "selenium", "excel", "import"]
+keywords = ["moneylover", "expenses", "excel", "import"]
 classifiers = [
     "Programming Language :: Python :: 3",
     "Topic :: Office/Business :: Financial :: Accounting",
 ]
-dependencies = [
-    "selenium>=4.20",
-    "pandas>=2.0",
-    "python-dotenv>=1.0",
-    "openpyxl>=3.1",
-]
+dependencies = ["openpyxl>=3.1"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0", "ruff>=0.6"]
